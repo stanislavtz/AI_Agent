@@ -1,11 +1,13 @@
 from dotenv import load_dotenv
-import os
+import os, uuid
 from datetime import datetime
+
+import gradio as gr
 
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain.agents import create_agent
-
-import gradio as gr
+from langgraph.checkpoint.sqlite import SqliteSaver
+import sqlite3
 
 load_dotenv()
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
@@ -22,7 +24,21 @@ def calculate(numbers: list[float | int]) -> float | int:
     return sum(numbers)
 
 
-llm = ChatGoogleGenerativeAI(model="gemini-3-flash-preview")
+def chat(message, history, thread_id):
+    config = {"configurable": {"thread_id": thread_id}}
+    response = agent.invoke(
+        input={"messages": [{"role": "user", "content": message}]},
+        config=config
+    )
+
+    last_response = response["messages"][-1].content[0]["text"]
+    return last_response
+
+
+conn = sqlite3.connect("ai_chat.db", check_same_thread=False)
+checkpointer = SqliteSaver(conn)
+
+llm = ChatGoogleGenerativeAI(model="gemini-3.8-flash")
 
 prompt = """
 You are a helpful assistant.
@@ -31,17 +47,15 @@ Use the get_date tool only if user is asking about the today's or current date.
 Use calculate tool only if user is asking for sum of some numbers.
 """
 
-agent = create_agent(model=llm, tools=[get_date, calculate], system_prompt=prompt)
-
-
-def chat(message, history):
-    response = agent.invoke({"messages": [{"role": "user", "content": message}]})
-    last_response = response["messages"][-1].content[0]["text"]
-    return last_response
-
+agent = create_agent(
+    model=llm,
+    tools=[get_date, calculate],
+    system_prompt=prompt,
+    checkpointer=checkpointer)
 
 with gr.Blocks() as block:
     gr.Markdown("# AI Chatbot")
-    gr.ChatInterface(fn=chat)
+    thread_id = gr.State(value=lambda: str(uuid.uuid4()))
+    gr.ChatInterface(fn=chat, additional_inputs=[thread_id])
 
 block.launch()
